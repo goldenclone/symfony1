@@ -368,6 +368,8 @@ class sfPropelDatabaseSchema
         }
       }
 
+      $pgsqlIndexes = isset($table['_attributes']['pgsqlIndexes']) ? $table['_attributes']['pgsqlIndexes'] : array();
+      unset($table['_attributes']['pgsqlIndexes']);
       $xml .= "\n  <table name=\"$tb_name\"".$this->getAttributesFor($table);
       if ($isNestedSet)
       {
@@ -531,6 +533,20 @@ class sfPropelDatabaseSchema
           }
           $xml .= "    </foreign-key>\n";
         }
+      }
+
+      if ($pgsqlIndexes)
+      {
+        $document = new DOMDocument('1.0', 'UTF-8');
+        $vendor = $document->createElement('vendor');
+        $vendor->setAttribute('type', 'pgsql');
+        foreach ($pgsqlIndexes as $key => $definition)
+        {
+          $parameter = $vendor->appendChild($document->createElement('parameter'));
+          $parameter->setAttribute('name', $key);
+          $parameter->setAttribute('value', $definition);
+        }
+        $xml .= '    '.$document->saveXML($vendor)."\n";
       }
 
       $xml .= "  </table>\n";
@@ -999,6 +1015,14 @@ class sfPropelDatabaseSchema
       else
       {
         throw new sfException('A table tag misses the name attribute.');
+      }
+      foreach ($table->xpath('vendor[@type="pgsql"]/parameter') as $parameter)
+      {
+        $name = (string) $parameter['name'];
+        if (strpos($name, 'index:') === 0 || strpos($name, 'unique-index:') === 0)
+        {
+          $table_attributes['pgsqlIndexes'][$name] = (string) $parameter['value'];
+        }
       }
       if ($table_attributes)
       {

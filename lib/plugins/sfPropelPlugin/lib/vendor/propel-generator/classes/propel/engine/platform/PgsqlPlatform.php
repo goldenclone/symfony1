@@ -72,7 +72,15 @@ class PgsqlPlatform extends DefaultPlatform {
 	 */
 	public function getMaxColumnNameLength()
 	{
-		return 32;
+		return 63;
+	}
+
+	/**
+	 * @see        Platform::quoteIdentifier()
+	 */
+	public function quoteIdentifier($text)
+	{
+		return '"'.str_replace('"', '""', $text).'"';
 	}
 
 	/**

@@ -47,7 +47,7 @@ require_once(dirname(__FILE__).'/../../../../util/sfInflector.class.php');
 require_once(dirname(__FILE__).'/../../../../util/sfToolkit.class.php');
 require_once(dirname(__FILE__).'/../../../../yaml/sfYaml.php');
 
-$t = new my_lime_test(401);
+$t = new my_lime_test(405);
 
 $t->diag('Classical YAML to XML conversion');
 $p = new sfPropelDatabaseSchema();
@@ -86,3 +86,29 @@ $t->todo('XML and classical YAML compared as XML');
 
 $t->todo('XML and classical YAML compared as YAML');
 //$t->is_line_by_line($p1->asYAML(), $p2->asYAML());
+
+$t->diag('PostgreSQL index definitions in XML and YAML');
+$p = new sfPropelDatabaseSchema();
+$p->loadArray(array('propel' => array('sample' => array(
+  '_attributes' => array('pgsqlIndexes' => array(
+    'index:sample_partial' => 'USING btree (amount) WHERE (amount > 0)',
+    'unique-index:sample_expression' => 'USING btree ((lower(("Name")::text)))',
+  )),
+  'amount' => array('type' => 'DECIMAL', 'size' => 22, 'scale' => 6),
+))));
+$xml = simplexml_load_string($p->asXML());
+$indexes = $xml->xpath('/database/table/vendor[@type="pgsql"]/parameter');
+$t->is(count($indexes), 2, 'The XML contains both PostgreSQL indexes');
+$t->is((string) $indexes[0]['value'], 'USING btree (amount) WHERE (amount > 0)', 'The XML keeps the index predicate');
+$t->is((string) $indexes[1]['value'], 'USING btree ((lower(("Name")::text)))', 'The XML keeps quoted identifiers in the expression');
+
+$file = tempnam(sys_get_temp_dir(), 'propel-schema-');
+file_put_contents($file, $p->asXML());
+$fromXml = new sfPropelDatabaseSchema();
+$fromXml->loadXML($file);
+unlink($file);
+$schema = $fromXml->asArray();
+$t->is($schema['propel']['sample']['_attributes']['pgsqlIndexes'], array(
+  'index:sample_partial' => 'USING btree (amount) WHERE (amount > 0)',
+  'unique-index:sample_expression' => 'USING btree ((lower(("Name")::text)))',
+), 'The PostgreSQL index definitions survive conversion from XML to YAML');

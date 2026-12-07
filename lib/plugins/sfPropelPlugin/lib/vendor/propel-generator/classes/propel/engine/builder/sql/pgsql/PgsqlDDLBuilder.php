@@ -123,12 +123,12 @@ class PgsqlDDLBuilder extends DDLBuilder {
 		$platform = $this->getPlatform();
 
 		$script .= "
-DROP TABLE ".$this->quoteIdentifier($this->prefixTablename($table->getName()))." CASCADE;
+DROP TABLE IF EXISTS ".$this->quoteIdentifier($this->prefixTablename($table->getName()))." CASCADE;
 ";
 
 		if ($table->getIdMethod() == IDMethod::NATIVE && $table->getIdMethodParameters()) {
 			$script .= "
-DROP SEQUENCE ".$this->quoteIdentifier($this->prefixTablename(strtolower($this->getSequenceName()))).";
+DROP SEQUENCE IF EXISTS ".$this->quoteIdentifier($this->prefixTablename(strtolower($this->getSequenceName()))).";
 ";
 		}
 	}
@@ -286,6 +286,19 @@ CREATE ";
 			}
 			$script .= "INDEX ".$this->quoteIdentifier($index->getName())." ON ".$this->quoteIdentifier($this->prefixTablename($table->getName()))." (".$this->getColumnList($index->getColumns()).");
 ";
+		}
+		$vendor = $table->getVendorInfoForType($platform->getDatabaseType());
+		foreach ($vendor->getParameters() as $key => $definition) {
+			$parts = explode(':', $key, 2);
+			if (count($parts) !== 2 || ($parts[0] !== 'index' && $parts[0] !== 'unique-index')) {
+				continue;
+			}
+			$tableName = $this->quoteIdentifier($this->prefixTablename($table->getName()));
+			if ($this->getSchema() !== null) {
+				$tableName = $this->quoteIdentifier($this->getSchema()).'.'.$tableName;
+			}
+			$unique = $parts[0] === 'unique-index' ? 'UNIQUE ' : '';
+			$script .= "\nCREATE ".$unique."INDEX ".$this->quoteIdentifier($parts[1])." ON ".$tableName." ".$definition.";\n";
 		}
 	}
 
