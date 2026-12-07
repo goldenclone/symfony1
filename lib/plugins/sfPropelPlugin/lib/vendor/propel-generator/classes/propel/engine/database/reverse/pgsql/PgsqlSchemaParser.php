@@ -163,7 +163,7 @@ class PgsqlSchemaParser extends BaseSchemaParser {
                                         att.atttypmod,
                                         att.atthasdef,
                                         att.attnotnull,
-                                        def.adsrc,
+                                        pg_get_expr(def.adbin, def.adrelid) AS adsrc,
                                         CASE WHEN att.attndims > 0 THEN 1 ELSE 0 END AS isarray,
                                         CASE
                                             WHEN ty.typname = 'bpchar'
@@ -266,39 +266,24 @@ class PgsqlSchemaParser extends BaseSchemaParser {
 
 	private function processLengthScale($intTypmod, $strName)
 	{
-		// Define the return array
-		$arrRetVal = array ('length'=>null, 'scale'=>null);
+		if ($intTypmod == -1) {
+			return array('length' => null, 'scale' => null);
+		}
 
-		// Some datatypes don't have a Typmod
-		if ($intTypmod == -1)
-		{
-			return $arrRetVal;
-		} // if ($intTypmod == -1)
+		$type = $this->getMappedPropelType($strName);
+		if ($type === PropelTypes::DECIMAL) {
+			$typmod = $intTypmod - 4;
+			// PostgreSQL stores the scale as a signed 11-bit value.
+			$scale = (($typmod & 0x7ff) ^ 0x400) - 0x400;
+			return array('length' => (string) ($typmod >> 16), 'scale' => (string) $scale);
+		}
 
-		// Numeric Datatype?
-		if ($strName == $this->getMappedNativeType(PropelTypes::NUMERIC)) {
-			$intLen = ($intTypmod - 4) >> 16;
-			$intPrec = ($intTypmod - 4) & 0xffff;
-			$intLen = sprintf ("%ld", $intLen);
-			if ($intPrec)
-			{
-				$intPrec = sprintf ("%ld", $intPrec);
-			} // if ($intPrec)
-			$arrRetVal['length'] = $intLen;
-			$arrRetVal['scale'] = $intPrec;
-		} // if ($strName == $this->getMappedNativeType(PropelTypes::NUMERIC))
-		elseif ($strName == $this->getMappedNativeType(PropelTypes::TIME) || $strName == 'timetz'
-			|| $strName == $this->getMappedNativeType(PropelTypes::TIMESTAMP) || $strName == 'timestamptz'
-			|| $strName == 'interval' || $strName == 'bit')
-		{
-			$arrRetVal['length'] = sprintf ("%ld", $intTypmod);
-		} // elseif (TIME, TIMESTAMP, INTERVAL, BIT)
-		else
-		{
-			$arrRetVal['length'] = sprintf ("%ld", ($intTypmod - 4));
-		} // else
-		return $arrRetVal;
-	} // private function processLengthScale ($intTypmod, $strName)
+		if ($type === PropelTypes::TIME || $type === PropelTypes::TIMESTAMP || $strName === 'interval' || $strName === 'bit') {
+			return array('length' => (string) $intTypmod, 'scale' => null);
+		}
+
+		return array('length' => (string) ($intTypmod - 4), 'scale' => null);
+	}
 
 	private function processDomain($strDomain)
 	{
@@ -439,7 +424,9 @@ class PgsqlSchemaParser extends BaseSchemaParser {
 										DISTINCT ON(cls.relname)
 										cls.relname as idxname,
 								        indkey,
-								        indisunique
+								        indisunique,
+									        CASE WHEN idx.indexprs IS NOT NULL OR idx.indpred IS NOT NULL
+									             THEN pg_get_indexdef(cls.oid) END AS definition
 								    FROM pg_index idx
 								         JOIN pg_class cls ON cls.oid=indexrelid
 								    WHERE indrelid = ? AND NOT indisprimary
@@ -454,10 +441,22 @@ class PgsqlSchemaParser extends BaseSchemaParser {
 										ORDER BY a.attnum");
 
 		$indexes = array();
+		$vendor = new VendorInfo('pgsql');
+		$identifier = '(?:"(?:[^"]|"")*"|[^.\s"]+)';
+		$indexDefinition = '/^CREATE (?:UNIQUE )?INDEX '.$identifier.' ON (?:ONLY )?'
+			.'(?:'.$identifier.'\.)?'.$identifier.' (USING .*)$/sD';
 
 		while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
 			$name = $row["idxname"];
 			$unique = ($row["indisunique"] == 't') ? true : false;
+			if ($row['definition'] !== null) {
+				if (!preg_match($indexDefinition, $row['definition'], $matches)) {
+					throw new EngineException(sprintf('Cannot read the definition of PostgreSQL index "%s".', $name));
+				}
+				$vendor->setParameter(($unique ? 'unique-index:' : 'index:').$name, $matches[1]);
+				continue;
+			}
+
 			if (!isset($indexes[$name])) {
 				if ($unique) {
 					$indexes[$name] = new Unique($name);
@@ -482,6 +481,9 @@ class PgsqlSchemaParser extends BaseSchemaParser {
 
 		}
 
+		if ($vendor->getParameters()) {
+			$table->addVendorInfo($vendor);
+		}
 	}
 
 	/**

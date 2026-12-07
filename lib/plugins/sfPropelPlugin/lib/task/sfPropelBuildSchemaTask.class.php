@@ -79,7 +79,7 @@ EOF;
 
     if (!$ret)
     {
-      return 1;
+      throw new sfCommandException(sprintf('Cannot read the schema for connection "%s".', $connection));
     }
 
     $xmlSchemaPath = sfConfig::get('sf_config_dir').'/'.$name.'.xml';
